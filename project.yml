@@ -98,6 +98,12 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
     info:
       path: Sources/Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Nudge
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   NudgeWidgetmac:
     type: app-extension
     platform: macOS
@@ -107,7 +113,7 @@ targets:
       - path: Sources/Widget
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.sanchit.nudge.widget.mac
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sanchit.nudge.mac.widget
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
@@ -118,6 +124,12 @@ targets:
         ENABLE_APP_SANDBOX: YES
     info:
       path: Sources/Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Nudge
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   NudgeShareExtension:
     type: app-extension
     platform: iOS
@@ -136,6 +148,15 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
     info:
       path: Sources/ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Nudge
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule: TRUEPREDICATE
   NudgeTests:
     type: bundle.unit-test
     platform: iOS
