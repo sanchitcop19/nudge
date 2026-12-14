@@ -43,4 +43,35 @@ final class SecurityHardeningTests: XCTestCase {
         XCTAssertEqual(capped.notes.count, CapturePolicy.maxNotesLength)
         XCTAssertEqual(capped.tags.count, CapturePolicy.maxTags)
     }
+
+    // MARK: F-06 capture caps
+
+    func testParserTruncatesOversizedInput() {
+        let cal = Calendar(identifier: .gregorian)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let huge = String(repeating: "a", count: 20_000) + " tomorrow"
+        let parsed = NLParser.parse(huge, now: now, calendar: cal)
+        XCTAssertLessThanOrEqual(parsed.title.count, CapturePolicy.maxTextLength)
+        // The trailing date phrase was beyond the cap, so no due date is invented.
+        XCTAssertNil(parsed.dueDate)
+        let normal = NLParser.parse("Call mom tomorrow 9am", now: now, calendar: cal)
+        XCTAssertEqual(normal.title, "Call mom")
+        XCTAssertNotNil(normal.dueDate)
+    }
+
+    func testInboxRetentionCapDropsOldestAndCapsTitle() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nudge-inboxcap-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for i in 0..<(CapturePolicy.maxInboxPending + 5) {
+            XCTAssertTrue(InboxStore.append(ParsedReminder(title: "item-\(i)"), directory: dir))
+        }
+        let drained = InboxStore.drain(directory: dir)
+        XCTAssertEqual(drained.count, CapturePolicy.maxInboxPending)
+        XCTAssertEqual(drained.first?.title, "item-5")
+        XCTAssertEqual(drained.last?.title, "item-\(CapturePolicy.maxInboxPending + 4)")
+
+        XCTAssertTrue(InboxStore.append(ParsedReminder(title: String(repeating: "x", count: 900)), directory: dir))
+        XCTAssertEqual(InboxStore.drain(directory: dir).first?.title.count, CapturePolicy.maxTitleLength)
+    }
 }

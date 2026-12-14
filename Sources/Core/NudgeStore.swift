@@ -144,7 +144,12 @@ public enum InboxStore {
     @discardableResult
     public static func append(_ candidate: ParsedReminder, directory: URL) -> Bool {
         var all = load(directory: directory)
-        all.append(candidate)
+        all.append(CapturePolicy.cappedParsed(candidate))
+        // Retention cap: bound the inbox file a share-spam loop can grow;
+        // oldest pending candidates drop first.
+        if all.count > CapturePolicy.maxInboxPending {
+            all.removeFirst(all.count - CapturePolicy.maxInboxPending)
+        }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]

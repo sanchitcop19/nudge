@@ -101,10 +101,11 @@ public final class ReminderStore: ObservableObject {
     // MARK: Reminders
 
     public func makeReminder(from parsed: ParsedReminder, listId: UUID, now: Date) -> Reminder {
-        Reminder(title: parsed.title, notes: parsed.notes, dueDate: parsed.dueDate,
-                 dueIsDateOnly: parsed.dueIsDateOnly, recurrence: parsed.recurrence,
-                 flagged: parsed.flagged, priority: parsed.priority, tags: parsed.tags,
-                 listId: listId, createdAt: now)
+        let capped = CapturePolicy.cappedParsed(parsed)
+        return Reminder(title: capped.title, notes: capped.notes, dueDate: capped.dueDate,
+                        dueIsDateOnly: capped.dueIsDateOnly, recurrence: capped.recurrence,
+                        flagged: capped.flagged, priority: capped.priority, tags: capped.tags,
+                        listId: listId, createdAt: now)
     }
 
     @discardableResult

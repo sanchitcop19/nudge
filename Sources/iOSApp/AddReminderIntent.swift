@@ -18,7 +18,7 @@ struct AddReminderIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let text = ([reminderTitle, details].joined(separator: " ")).trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsed = NLParser.parse(text, now: Date(), calendar: Calendar.current)
+        let parsed = CapturePolicy.cappedParsed(NLParser.parse(text, now: Date(), calendar: Calendar.current))
         guard !parsed.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .result(dialog: "I couldn't turn that into a reminder — try a title with a date like \u{201C}Call mom tomorrow 9am\u{201D}.")
         }
