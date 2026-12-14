@@ -17,6 +17,9 @@ public enum StoreFileLock {
     private static var entries: [String: (fd: Int32, depth: Int)] = [:]
 
     public static func withLock<T>(directory: URL, _ body: () throws -> T) rethrows -> T {
+        // The recursive lock is held for the whole body: it serializes
+        // threads within this process (same-thread re-entry is recursive),
+        // while flock on the outermost level serializes across processes.
         recursiveLock.lock()
         let key = directory.path
         var entry = entries[key]
@@ -29,9 +32,7 @@ public enum StoreFileLock {
             current.depth += 1
             entries[key] = current
         }
-        recursiveLock.unlock()
         defer {
-            recursiveLock.lock()
             if var current = entries[key] {
                 current.depth -= 1
                 if current.depth == 0 { flock(current.fd, LOCK_UN) }
