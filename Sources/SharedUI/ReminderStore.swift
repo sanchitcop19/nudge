@@ -30,9 +30,12 @@ public final class ReminderStore: ObservableObject {
         var loaded = fileStore.load()
         loaded.ensureInbox()
         self.data = loaded
-        drainInboxIntoData(&loaded)
+        let wasMissing = fileStore.lastLoadOutcome == .missing
+        fileStore.withLock {
+            _ = drainInboxIntoData(&loaded)
+        }
         self.data = loaded
-        if fileStore.lastLoadOutcome == .missing {
+        if wasMissing {
             _ = fileStore.save(loaded)
         }
         rescheduleNotifications()
@@ -56,11 +59,15 @@ public final class ReminderStore: ObservableObject {
     /// saved), drain the shared inbox, refresh derivations. Call on
     /// launch and every foreground.
     public func reloadFromDiskAndRefresh() {
-        var loaded = fileStore.load()
-        loaded.ensureInbox()
-        let hadInbox = drainInboxIntoData(&loaded)
+        var loaded = NudgeData()
+        // Load-drain-save as one locked transaction against the other
+        // processes (widget/Siri/share) sharing this store file.
+        fileStore.withLock {
+            loaded = fileStore.load()
+            loaded.ensureInbox()
+            if drainInboxIntoData(&loaded) { _ = fileStore.save(loaded) }
+        }
         data = loaded
-        if hadInbox { _ = fileStore.save(data) }
         refreshDerivedFromCalendar()
         rescheduleNotifications()
     }

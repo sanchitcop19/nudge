@@ -47,9 +47,14 @@ private func snoozeIntent(_ id: String, _ preset: SnoozePreset) -> SnoozeReminde
 
 private func mutate(_ change: (inout NudgeData, Date) -> Void) async {
     let fileStore = NudgeFileStore()
-    var data = fileStore.load()
-    change(&data, Date())
-    _ = fileStore.save(data)
+    var data = NudgeData()
+    // Whole load-modify-save inside the cross-process store lock so a
+    // concurrent app/Siri write cannot be clobbered by our stale copy.
+    fileStore.withLock {
+        data = fileStore.load()
+        change(&data, Date())
+        _ = fileStore.save(data)
+    }
     let planned = NotificationPlanning.plan(reminders: data.reminders, now: Date(),
                                             calendar: Calendar.current,
                                             nagMasterEnabled: data.settings.nagEnabled)

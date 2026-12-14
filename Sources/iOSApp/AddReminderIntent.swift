@@ -23,29 +23,33 @@ struct AddReminderIntent: AppIntent {
             return .result(dialog: "I couldn't turn that into a reminder — try a title with a date like \u{201C}Call mom tomorrow 9am\u{201D}.")
         }
         let fileStore = NudgeFileStore()
-        var data = fileStore.load()
-        data.ensureInbox()
+        var data = NudgeData()
+        var alreadyThere = false
         let captureNow = Date()
-        // Drain anything the share extension left, then append ours.
+        // Whole load-drain-append-save inside the cross-process store lock.
         // Repeat submissions (same title+due inside the dedupe window)
         // are skipped instead of stacking duplicates.
-        for pending in InboxStore.drain(directory: fileStore.directory)
-        where !pending.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let capped = CapturePolicy.cappedParsed(pending)
-            guard !CapturePolicy.isDuplicate(title: capped.title, dueDate: capped.dueDate, in: data.reminders, now: captureNow) else { continue }
-            data.reminders.append(Reminder(title: capped.title, notes: capped.notes, dueDate: capped.dueDate,
-                                           dueIsDateOnly: capped.dueIsDateOnly, recurrence: capped.recurrence,
-                                           flagged: capped.flagged, priority: capped.priority, tags: capped.tags,
-                                           listId: data.inboxList.id, createdAt: captureNow))
+        fileStore.withLock {
+            data = fileStore.load()
+            data.ensureInbox()
+            for pending in InboxStore.drain(directory: fileStore.directory)
+            where !pending.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let capped = CapturePolicy.cappedParsed(pending)
+                guard !CapturePolicy.isDuplicate(title: capped.title, dueDate: capped.dueDate, in: data.reminders, now: captureNow) else { continue }
+                data.reminders.append(Reminder(title: capped.title, notes: capped.notes, dueDate: capped.dueDate,
+                                               dueIsDateOnly: capped.dueIsDateOnly, recurrence: capped.recurrence,
+                                               flagged: capped.flagged, priority: capped.priority, tags: capped.tags,
+                                               listId: data.inboxList.id, createdAt: captureNow))
+            }
+            alreadyThere = CapturePolicy.isDuplicate(title: parsed.title, dueDate: parsed.dueDate, in: data.reminders, now: captureNow)
+            if !alreadyThere {
+                data.reminders.append(Reminder(title: parsed.title, notes: parsed.notes, dueDate: parsed.dueDate,
+                                               dueIsDateOnly: parsed.dueIsDateOnly, recurrence: parsed.recurrence,
+                                               flagged: parsed.flagged, priority: parsed.priority, tags: parsed.tags,
+                                               listId: data.inboxList.id, createdAt: captureNow))
+            }
+            _ = fileStore.save(data)
         }
-        let alreadyThere = CapturePolicy.isDuplicate(title: parsed.title, dueDate: parsed.dueDate, in: data.reminders, now: captureNow)
-        if !alreadyThere {
-            data.reminders.append(Reminder(title: parsed.title, notes: parsed.notes, dueDate: parsed.dueDate,
-                                           dueIsDateOnly: parsed.dueIsDateOnly, recurrence: parsed.recurrence,
-                                           flagged: parsed.flagged, priority: parsed.priority, tags: parsed.tags,
-                                           listId: data.inboxList.id, createdAt: captureNow))
-        }
-        _ = fileStore.save(data)
         let planned = NotificationPlanning.plan(reminders: data.reminders, now: Date(), calendar: Calendar.current)
         await NotificationApplier.shared.sync(planned: planned)
         if alreadyThere {

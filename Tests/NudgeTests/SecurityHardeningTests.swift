@@ -1,5 +1,8 @@
 import XCTest
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 /// Hardening regressions: capture bounds, URL handling, dedupe, store
 /// locking/quarantine, and attachment filename validation. Pure Core
@@ -109,5 +112,60 @@ final class SecurityHardeningTests: XCTestCase {
         XCTAssertTrue(InboxStore.append(repeat_, directory: dir)) // skipped, still accepted
         XCTAssertTrue(InboxStore.append(other, directory: dir))
         XCTAssertEqual(InboxStore.drain(directory: dir).count, 2)
+    }
+
+    // MARK: F-07 store lock + quarantine
+
+    func testStoreLockExcludesSeparateDescriptorAndNests() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nudge-lock-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let lockPath = dir.appendingPathComponent(".nudge-store.lock").path
+
+        StoreFileLock.withLock(directory: dir) {
+            // Nested acquisition in-process must not deadlock (depth counter).
+            StoreFileLock.withLock(directory: dir) { }
+            // A separate open file description cannot take the lock now.
+            let fd = open(lockPath, O_RDWR)
+            XCTAssertGreaterThanOrEqual(fd, 0)
+            if fd >= 0 {
+                XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), -1)
+                close(fd)
+            }
+        }
+        // After release, a separate descriptor can take it.
+        let fd = open(lockPath, O_RDWR)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        if fd >= 0 {
+            XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+            flock(fd, LOCK_UN)
+            close(fd)
+        }
+    }
+
+    func testQuarantineIsCreateOnlyWhenFilePreExists() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nudge-quar-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = NudgeFileStore(directory: dir)
+        let corruptURL = dir.appendingPathComponent("nudge_data.json.corrupt")
+        try Data("sentinel".utf8).write(to: corruptURL)
+        try Data("garbage".utf8).write(to: store.fileURL)
+        _ = store.load()
+        guard case .decodeCorrupt(quarantined: false, quarantineAlreadyExisted: true) = store.lastLoadOutcome else {
+            return XCTFail("expected already-existed outcome, got \(store.lastLoadOutcome)")
+        }
+        XCTAssertEqual(String(data: try Data(contentsOf: corruptURL), encoding: .utf8), "sentinel")
+    }
+
+    func testConcurrentInboxAppendsAreNotLost() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nudge-conc-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let count = 30
+        DispatchQueue.concurrentPerform(iterations: count) { i in
+            _ = InboxStore.append(ParsedReminder(title: "concurrent-\(i)"), directory: dir)
+        }
+        XCTAssertEqual(InboxStore.drain(directory: dir).count, count)
     }
 }

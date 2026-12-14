@@ -1,4 +1,54 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+/// Cross-process advisory lock serializing load-modify-save critical
+/// sections across the app, widget, share extension, and Siri intent
+/// (separate processes sharing one App Group container). Backed by
+/// `flock(2)` on a lock file beside the store; an in-process recursive
+/// lock + per-directory depth counter makes nested acquisition safe.
+/// If the lock file cannot be opened, callers run unlocked rather than
+/// failing store access outright.
+public enum StoreFileLock {
+    private static let recursiveLock = NSRecursiveLock()
+    private static var entries: [String: (fd: Int32, depth: Int)] = [:]
+
+    public static func withLock<T>(directory: URL, _ body: () throws -> T) rethrows -> T {
+        recursiveLock.lock()
+        let key = directory.path
+        var entry = entries[key]
+        if entry == nil, let fd = openLockFile(in: directory) {
+            entry = (fd: fd, depth: 0)
+            entries[key] = entry
+        }
+        if var current = entry {
+            if current.depth == 0 { flock(current.fd, LOCK_EX) }
+            current.depth += 1
+            entries[key] = current
+        }
+        recursiveLock.unlock()
+        defer {
+            recursiveLock.lock()
+            if var current = entries[key] {
+                current.depth -= 1
+                if current.depth == 0 { flock(current.fd, LOCK_UN) }
+                entries[key] = current
+            }
+            recursiveLock.unlock()
+        }
+        return try body()
+    }
+
+    private static func openLockFile(in directory: URL) -> Int32? {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent(".nudge-store.lock").path
+        let fd = open(path, O_CREAT | O_RDWR, 0o600)
+        return fd >= 0 ? fd : nil
+    }
+}
 
 /// Local JSON persistence for `NudgeData`, following the same conventions as
 /// Contacts' `GiftLedgerStore`: sorted keys, atomic writes, and corrupt
@@ -47,7 +97,18 @@ public final class NudgeFileStore {
         return base.appendingPathComponent("Nudge", isDirectory: true)
     }
 
+    /// Runs `body` inside the cross-process store lock for this directory.
+    /// Compound callers (load-modify-save in widget/Siri) wrap their whole
+    /// transaction in this so interleaved writers cannot clobber each other.
+    public func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        try StoreFileLock.withLock(directory: directory, body)
+    }
+
     public func load() -> NudgeData {
+        withLock { loadUnlocked() }
+    }
+
+    private func loadUnlocked() -> NudgeData {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             lastLoadOutcome = .missing
             return NudgeData()
@@ -82,10 +143,16 @@ public final class NudgeFileStore {
 
     private enum QuarantineOutcome { case written, alreadyExisted, writeFailed }
 
+    /// Create-only quarantine write: `O_EXCL` guarantees first-wins even
+    /// against a non-cooperating writer racing the existence check.
     private func quarantineCorruptData(_ data: Data) -> QuarantineOutcome {
-        guard !FileManager.default.fileExists(atPath: corruptFileURL.path) else { return .alreadyExisted }
+        let fd = open(corruptFileURL.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else {
+            return FileManager.default.fileExists(atPath: corruptFileURL.path) ? .alreadyExisted : .writeFailed
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
-            try data.write(to: corruptFileURL, options: .atomic)
+            try handle.write(contentsOf: data)
             return .written
         } catch {
             return .writeFailed
@@ -94,6 +161,10 @@ public final class NudgeFileStore {
 
     @discardableResult
     public func save(_ data: NudgeData) -> Bool {
+        withLock { saveUnlocked(data) }
+    }
+
+    private func saveUnlocked(_ data: NudgeData) -> Bool {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -113,6 +184,10 @@ public final class NudgeFileStore {
 
     @discardableResult
     public func clear() -> Bool {
+        withLock { clearUnlocked() }
+    }
+
+    private func clearUnlocked() -> Bool {
         var removedAll = true
         for url in [fileURL, corruptFileURL] {
             do {
@@ -135,6 +210,10 @@ public enum InboxStore {
     }
 
     public static func load(directory: URL) -> [ParsedReminder] {
+        StoreFileLock.withLock(directory: directory) { loadUnlocked(directory: directory) }
+    }
+
+    private static func loadUnlocked(directory: URL) -> [ParsedReminder] {
         guard let data = try? Data(contentsOf: fileURL(directory: directory)) else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -143,7 +222,11 @@ public enum InboxStore {
 
     @discardableResult
     public static func append(_ candidate: ParsedReminder, directory: URL) -> Bool {
-        var all = load(directory: directory)
+        StoreFileLock.withLock(directory: directory) { appendUnlocked(candidate, directory: directory) }
+    }
+
+    private static func appendUnlocked(_ candidate: ParsedReminder, directory: URL) -> Bool {
+        var all = loadUnlocked(directory: directory)
         let capped = CapturePolicy.cappedParsed(candidate)
         // Burst dedupe inside the pending queue: identical title+due
         // already waiting is a repeat submission, not a second capture.
@@ -171,7 +254,11 @@ public enum InboxStore {
 
     /// Returns pending candidates and clears the inbox file.
     public static func drain(directory: URL) -> [ParsedReminder] {
-        let pending = load(directory: directory)
+        StoreFileLock.withLock(directory: directory) { drainUnlocked(directory: directory) }
+    }
+
+    private static func drainUnlocked(directory: URL) -> [ParsedReminder] {
+        let pending = loadUnlocked(directory: directory)
         guard !pending.isEmpty else { return [] }
         try? FileManager.default.removeItem(at: fileURL(directory: directory))
         return pending
