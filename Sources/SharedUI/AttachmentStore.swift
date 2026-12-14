@@ -22,7 +22,11 @@ public enum AttachmentStore {
         } catch {
             return nil
         }
-        let ext = (preferredName as NSString).pathExtension
+        // Extension is sanitized to alphanumerics so the generated name is
+        // always a valid leaf filename (see AttachmentRef.isValidFilename),
+        // whatever the user picked.
+        let rawExt = (preferredName as NSString).pathExtension
+        let ext = String(rawExt.filter { $0.isLetter || $0.isNumber }.prefix(16))
         let filename = ext.isEmpty ? UUID().uuidString : "\(UUID().uuidString).\(ext)"
         do {
             try data.write(to: dir.appendingPathComponent(filename), options: .atomic)
@@ -32,27 +36,37 @@ public enum AttachmentStore {
         return AttachmentRef(filename: filename, isImage: isImage)
     }
 
-    public static func fileURL(for ref: AttachmentRef, baseDirectory: URL) -> URL {
-        directory(base: baseDirectory).appendingPathComponent(ref.filename)
+    /// Resolved URL for a reference, or nil when the stored filename is
+    /// unsafe or resolves outside the Attachments/ directory.
+    public static func fileURL(for ref: AttachmentRef, baseDirectory: URL) -> URL? {
+        guard AttachmentRef.isValidFilename(ref.filename) else { return nil }
+        let dir = directory(base: baseDirectory).standardizedFileURL
+        let url = dir.appendingPathComponent(ref.filename).standardizedFileURL
+        guard url.path.hasPrefix(dir.path + "/") else { return nil }
+        return url
     }
 
     public static func deleteFiles(for reminder: Reminder, directory: URL) {
         for ref in reminder.attachments {
-            try? FileManager.default.removeItem(at: fileURL(for: ref, baseDirectory: directory))
+            guard let url = fileURL(for: ref, baseDirectory: directory) else { continue }
+            try? FileManager.default.removeItem(at: url)
         }
     }
 
     public static func delete(ref: AttachmentRef, baseDirectory: URL) {
-        try? FileManager.default.removeItem(at: fileURL(for: ref, baseDirectory: baseDirectory))
+        guard let url = fileURL(for: ref, baseDirectory: baseDirectory) else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 
     #if os(iOS)
     public static func thumbnail(for ref: AttachmentRef, baseDirectory: URL) -> UIImage? {
-        UIImage(contentsOfFile: fileURL(for: ref, baseDirectory: baseDirectory).path)
+        guard let url = fileURL(for: ref, baseDirectory: baseDirectory) else { return nil }
+        return UIImage(contentsOfFile: url.path)
     }
     #else
     public static func thumbnail(for ref: AttachmentRef, baseDirectory: URL) -> NSImage? {
-        NSImage(contentsOf: fileURL(for: ref, baseDirectory: baseDirectory))
+        guard let url = fileURL(for: ref, baseDirectory: baseDirectory) else { return nil }
+        return NSImage(contentsOf: url)
     }
     #endif
 }

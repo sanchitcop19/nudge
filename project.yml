@@ -45,6 +45,8 @@ targets:
         INFOPLIST_KEY_NSCalendarsUsageDescription: "Nudge reads upcoming events to suggest prep reminders. It never edits your calendar."
         INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Nudge reads upcoming events to suggest prep reminders. It never edits your calendar."
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Nudge uses your location only for place reminders you create, to notify you when you arrive or leave."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Nudge uses the microphone only to dictate a reminder out loud in quick-add. Audio is never saved."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Nudge turns your dictated reminder text into a reminder. Speech is transcribed on-device when your device supports it."
     scheme:
       testTargets:
         - NudgeTests
@@ -77,6 +79,8 @@ targets:
         INFOPLIST_KEY_NSCalendarsUsageDescription: "Nudge reads upcoming events to suggest prep reminders. It never edits your calendar."
         INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "Nudge reads upcoming events to suggest prep reminders. It never edits your calendar."
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Nudge uses location only for place reminders you create on iPhone or iPad."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Nudge uses the microphone only to dictate a reminder out loud in quick-add. Audio is never saved."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Nudge turns your dictated reminder text into a reminder. Speech is transcribed on-device when your device supports it."
         ENABLE_APP_SANDBOX: YES
     scheme: {}
   NudgeWidgetiOS:

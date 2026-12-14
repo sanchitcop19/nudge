@@ -30,9 +30,12 @@ public final class ReminderStore: ObservableObject {
         var loaded = fileStore.load()
         loaded.ensureInbox()
         self.data = loaded
-        drainInboxIntoData(&loaded)
+        let wasMissing = fileStore.lastLoadOutcome == .missing
+        fileStore.withLock {
+            _ = drainInboxIntoData(&loaded)
+        }
         self.data = loaded
-        if fileStore.lastLoadOutcome == .missing {
+        if wasMissing {
             _ = fileStore.save(loaded)
         }
         rescheduleNotifications()
@@ -56,11 +59,15 @@ public final class ReminderStore: ObservableObject {
     /// saved), drain the shared inbox, refresh derivations. Call on
     /// launch and every foreground.
     public func reloadFromDiskAndRefresh() {
-        var loaded = fileStore.load()
-        loaded.ensureInbox()
-        let hadInbox = drainInboxIntoData(&loaded)
+        var loaded = NudgeData()
+        // Load-drain-save as one locked transaction against the other
+        // processes (widget/Siri/share) sharing this store file.
+        fileStore.withLock {
+            loaded = fileStore.load()
+            loaded.ensureInbox()
+            if drainInboxIntoData(&loaded) { _ = fileStore.save(loaded) }
+        }
         data = loaded
-        if hadInbox { _ = fileStore.save(data) }
         refreshDerivedFromCalendar()
         rescheduleNotifications()
     }
@@ -70,7 +77,10 @@ public final class ReminderStore: ObservableObject {
         let pending = InboxStore.drain(directory: fileStore.directory)
         guard !pending.isEmpty else { return false }
         for parsed in pending where !parsed.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            data.reminders.append(makeReminder(from: parsed, listId: data.inboxList.id, now: Date()))
+            let capped = CapturePolicy.cappedParsed(parsed)
+            let now = Date()
+            guard !CapturePolicy.isDuplicate(title: capped.title, dueDate: capped.dueDate, in: data.reminders, now: now) else { continue }
+            data.reminders.append(makeReminder(from: capped, listId: data.inboxList.id, now: now))
         }
         return true
     }
@@ -101,16 +111,23 @@ public final class ReminderStore: ObservableObject {
     // MARK: Reminders
 
     public func makeReminder(from parsed: ParsedReminder, listId: UUID, now: Date) -> Reminder {
-        Reminder(title: parsed.title, notes: parsed.notes, dueDate: parsed.dueDate,
-                 dueIsDateOnly: parsed.dueIsDateOnly, recurrence: parsed.recurrence,
-                 flagged: parsed.flagged, priority: parsed.priority, tags: parsed.tags,
-                 listId: listId, createdAt: now)
+        let capped = CapturePolicy.cappedParsed(parsed)
+        return Reminder(title: capped.title, notes: capped.notes, dueDate: capped.dueDate,
+                        dueIsDateOnly: capped.dueIsDateOnly, recurrence: capped.recurrence,
+                        flagged: capped.flagged, priority: capped.priority, tags: capped.tags,
+                        listId: listId, createdAt: now)
     }
 
     @discardableResult
-    public func addParsed(_ parsed: ParsedReminder, listId: UUID, now: Date = Date()) -> Reminder? {
+    public func addParsed(_ parsed: ParsedReminder, listId: UUID, now: Date = Date(), dedupe: Bool = false) -> Reminder? {
         let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
+        // Repeat-submission guard for external capture paths (share/Siri/
+        // URL): same title+due already captured within the dedupe window
+        // is skipped. In-app quick-add passes dedupe: false by default.
+        if dedupe, CapturePolicy.isDuplicate(title: title, dueDate: parsed.dueDate, in: data.reminders, now: now) {
+            return nil
+        }
         let reminder = makeReminder(from: parsed, listId: listId, now: now)
         data.reminders.append(reminder)
         saveAndReplan()
@@ -312,18 +329,17 @@ public final class ReminderStore: ObservableObject {
     }
 
     /// Fallback capture path (used when the App Group is unavailable):
-    /// `nudge://add?title=…&due=2026-…` — the title is NL-parsed here exactly
-    /// like the share extension path.
+    /// `nudge://add?title=…` — the title is NL-parsed here exactly like the
+    /// share extension path. Any other host is ignored, duplicate query
+    /// keys are first-wins (never a trap), and the text is length-capped
+    /// before parsing: this URL can be invoked by any other app.
     public func handleOpenURL(_ url: URL) {
-        guard url.scheme == "nudge" else { return }
+        guard CapturePolicy.isAddURL(url) else { return }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let items = Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).compactMap { item -> (String, String)? in
-            guard let value = item.value else { return nil }
-            return (item.name, value)
-        })
-        let text = items["title"] ?? items["text"] ?? ""
+        let items = CapturePolicy.firstWinsQueryItems(components?.queryItems ?? [])
+        let text = CapturePolicy.cappedText(items["title"] ?? items["text"] ?? "")
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let parsed = NLParser.parse(text, now: Date(), calendar: Calendar.current)
-        _ = addParsed(parsed, listId: data.inboxList.id)
+        let parsed = CapturePolicy.cappedParsed(NLParser.parse(text, now: Date(), calendar: Calendar.current))
+        _ = addParsed(parsed, listId: data.inboxList.id, dedupe: true)
     }
 }

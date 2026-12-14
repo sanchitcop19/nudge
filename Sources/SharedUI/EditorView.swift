@@ -19,6 +19,7 @@ public struct EditorView: View {
     @State private var placeResults: [PlaceResult] = []
     @State private var photoItem: PhotosPickerItem?
     @State private var showingFileImporter = false
+    @State private var attachmentError: String?
     @State private var addedAttachmentIDs: Set<UUID> = []
     @State private var showEndDate: Bool
     #if os(iOS)
@@ -331,10 +332,14 @@ public struct EditorView: View {
             .onChange(of: photoItem) { _, newItem in
                 guard let newItem else { return }
                 Task {
-                    if let data = try? await newItem.loadTransferable(type: Data.self),
-                       let ref = AttachmentStore.store(data: data, preferredName: "photo.jpg", isImage: true, baseDirectory: store.fileStore.directory) {
-                        draft.attachments.append(ref)
-                        addedAttachmentIDs.insert(ref.id)
+                    if let data = try? await newItem.loadTransferable(type: Data.self) {
+                        if data.count > CapturePolicy.maxAttachmentBytes {
+                            attachmentError = "That photo is larger than 25 MB and was skipped."
+                        } else if let ref = AttachmentStore.store(data: data, preferredName: "photo.jpg", isImage: true, baseDirectory: store.fileStore.directory) {
+                            attachmentError = nil
+                            draft.attachments.append(ref)
+                            addedAttachmentIDs.insert(ref.id)
+                        }
                     }
                     photoItem = nil
                 }
@@ -347,13 +352,22 @@ public struct EditorView: View {
                     for url in urls {
                         let scoped = url.startAccessingSecurityScopedResource()
                         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                        if let data = try? Data(contentsOf: url),
-                           let ref = AttachmentStore.store(data: data, preferredName: url.lastPathComponent, isImage: false, baseDirectory: store.fileStore.directory) {
-                            draft.attachments.append(ref)
-                            addedAttachmentIDs.insert(ref.id)
+                        if let data = try? Data(contentsOf: url) {
+                            if data.count > CapturePolicy.maxAttachmentBytes {
+                                attachmentError = "Skipped \u{201C}\(url.lastPathComponent)\u{201D} — larger than 25 MB."
+                                continue
+                            }
+                            if let ref = AttachmentStore.store(data: data, preferredName: url.lastPathComponent, isImage: false, baseDirectory: store.fileStore.directory) {
+                                attachmentError = nil
+                                draft.attachments.append(ref)
+                                addedAttachmentIDs.insert(ref.id)
+                            }
                         }
                     }
                 }
+            }
+            if let attachmentError {
+                Text(attachmentError).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

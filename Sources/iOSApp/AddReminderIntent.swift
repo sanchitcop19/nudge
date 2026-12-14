@@ -18,28 +18,43 @@ struct AddReminderIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let text = ([reminderTitle, details].joined(separator: " ")).trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsed = NLParser.parse(text, now: Date(), calendar: Calendar.current)
+        let parsed = CapturePolicy.cappedParsed(NLParser.parse(text, now: Date(), calendar: Calendar.current))
         guard !parsed.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .result(dialog: "I couldn't turn that into a reminder — try a title with a date like \u{201C}Call mom tomorrow 9am\u{201D}.")
         }
         let fileStore = NudgeFileStore()
-        var data = fileStore.load()
-        data.ensureInbox()
-        // Drain anything the share extension left, then append ours.
-        for pending in InboxStore.drain(directory: fileStore.directory)
-        where !pending.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            data.reminders.append(Reminder(title: pending.title, notes: pending.notes, dueDate: pending.dueDate,
-                                          dueIsDateOnly: pending.dueIsDateOnly, recurrence: pending.recurrence,
-                                          flagged: pending.flagged, priority: pending.priority, tags: pending.tags,
-                                          listId: data.inboxList.id))
+        var data = NudgeData()
+        var alreadyThere = false
+        let captureNow = Date()
+        // Whole load-drain-append-save inside the cross-process store lock.
+        // Repeat submissions (same title+due inside the dedupe window)
+        // are skipped instead of stacking duplicates.
+        fileStore.withLock {
+            data = fileStore.load()
+            data.ensureInbox()
+            for pending in InboxStore.drain(directory: fileStore.directory)
+            where !pending.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let capped = CapturePolicy.cappedParsed(pending)
+                guard !CapturePolicy.isDuplicate(title: capped.title, dueDate: capped.dueDate, in: data.reminders, now: captureNow) else { continue }
+                data.reminders.append(Reminder(title: capped.title, notes: capped.notes, dueDate: capped.dueDate,
+                                               dueIsDateOnly: capped.dueIsDateOnly, recurrence: capped.recurrence,
+                                               flagged: capped.flagged, priority: capped.priority, tags: capped.tags,
+                                               listId: data.inboxList.id, createdAt: captureNow))
+            }
+            alreadyThere = CapturePolicy.isDuplicate(title: parsed.title, dueDate: parsed.dueDate, in: data.reminders, now: captureNow)
+            if !alreadyThere {
+                data.reminders.append(Reminder(title: parsed.title, notes: parsed.notes, dueDate: parsed.dueDate,
+                                               dueIsDateOnly: parsed.dueIsDateOnly, recurrence: parsed.recurrence,
+                                               flagged: parsed.flagged, priority: parsed.priority, tags: parsed.tags,
+                                               listId: data.inboxList.id, createdAt: captureNow))
+            }
+            _ = fileStore.save(data)
         }
-        data.reminders.append(Reminder(title: parsed.title, notes: parsed.notes, dueDate: parsed.dueDate,
-                                       dueIsDateOnly: parsed.dueIsDateOnly, recurrence: parsed.recurrence,
-                                       flagged: parsed.flagged, priority: parsed.priority, tags: parsed.tags,
-                                       listId: data.inboxList.id))
-        _ = fileStore.save(data)
         let planned = NotificationPlanning.plan(reminders: data.reminders, now: Date(), calendar: Calendar.current)
         await NotificationApplier.shared.sync(planned: planned)
+        if alreadyThere {
+            return .result(dialog: "That reminder is already in Nudge.")
+        }
         return .result(dialog: "Added \u{201C}\(parsed.title)\u{201D} to Nudge.")
     }
 }

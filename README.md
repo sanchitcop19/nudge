@@ -101,7 +101,7 @@ open Nudge.xcodeproj
 ```
 
 - Schemes: **NudgeiOS** (iPhone/iPad app + widget + share extension; carries the unit-test target), **Nudgemac** (Mac app + widget).
-- Signing: team `6FBCL8RW44`, automatic signing. Bundle IDs: `dev.sanchit.nudge` (iOS), `dev.sanchit.nudge.mac` (macOS), `dev.sanchit.nudge.widget` (iOS widget), `dev.sanchit.nudge.widget.mac` (mac widget), `dev.sanchit.nudge.share` (share extension).
+- Signing: team `6FBCL8RW44`, automatic signing. Bundle IDs: `dev.sanchit.nudge` (iOS), `dev.sanchit.nudge.mac` (macOS), `dev.sanchit.nudge.widget` (iOS widget), `dev.sanchit.nudge.mac.widget` (mac widget), `dev.sanchit.nudge.share` (share extension).
 - Versions: marketing `1.0.0`, build `1` — this is the first version train; no App Store Connect record exists yet, so there is no build-number bump conflict.
 - App icon: `python3 tools/make_icon.py` regenerates the asset-catalog PNGs (stdlib-only).
 

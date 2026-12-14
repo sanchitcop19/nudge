@@ -35,7 +35,9 @@ public enum NLParser {
     ]
 
     public static func parse(_ input: String, now: Date, calendar: Calendar) -> ParsedReminder {
-        var text = input
+        // Single choke point for every capture boundary (quick-add, voice,
+        // share, Siri, URL): bound the work and the stored title size.
+        var text = CapturePolicy.cappedText(input)
         var result = ParsedReminder(title: "")
 
         // #tags
