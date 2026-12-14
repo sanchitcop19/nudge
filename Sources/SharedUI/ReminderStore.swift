@@ -312,18 +312,17 @@ public final class ReminderStore: ObservableObject {
     }
 
     /// Fallback capture path (used when the App Group is unavailable):
-    /// `nudge://add?title=…&due=2026-…` — the title is NL-parsed here exactly
-    /// like the share extension path.
+    /// `nudge://add?title=…` — the title is NL-parsed here exactly like the
+    /// share extension path. Any other host is ignored, duplicate query
+    /// keys are first-wins (never a trap), and the text is length-capped
+    /// before parsing: this URL can be invoked by any other app.
     public func handleOpenURL(_ url: URL) {
-        guard url.scheme == "nudge" else { return }
+        guard CapturePolicy.isAddURL(url) else { return }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let items = Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).compactMap { item -> (String, String)? in
-            guard let value = item.value else { return nil }
-            return (item.name, value)
-        })
-        let text = items["title"] ?? items["text"] ?? ""
+        let items = CapturePolicy.firstWinsQueryItems(components?.queryItems ?? [])
+        let text = CapturePolicy.cappedText(items["title"] ?? items["text"] ?? "")
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let parsed = NLParser.parse(text, now: Date(), calendar: Calendar.current)
+        let parsed = CapturePolicy.cappedParsed(NLParser.parse(text, now: Date(), calendar: Calendar.current))
         _ = addParsed(parsed, listId: data.inboxList.id)
     }
 }
