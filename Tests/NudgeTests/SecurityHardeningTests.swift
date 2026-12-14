@@ -74,4 +74,40 @@ final class SecurityHardeningTests: XCTestCase {
         XCTAssertTrue(InboxStore.append(ParsedReminder(title: String(repeating: "x", count: 900)), directory: dir))
         XCTAssertEqual(InboxStore.drain(directory: dir).first?.title.count, CapturePolicy.maxTitleLength)
     }
+
+    // MARK: F-05 capture dedupe
+
+    func testDedupeMatchesSameTitleAndDueWithinWindow() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let due: Date? = now.addingTimeInterval(3600)
+        let listID = NudgeData.inboxListID
+        let recent = Reminder(title: "Call  Mom", dueDate: due, listId: listID, createdAt: now.addingTimeInterval(-60))
+        XCTAssertTrue(CapturePolicy.isDuplicate(title: "call mom", dueDate: due, in: [recent], now: now))
+        XCTAssertTrue(CapturePolicy.isDuplicate(title: "  CALL   MOM ", dueDate: due, in: [recent], now: now))
+
+        let stale = Reminder(title: "Call mom", dueDate: due, listId: listID, createdAt: now.addingTimeInterval(-3600))
+        XCTAssertFalse(CapturePolicy.isDuplicate(title: "Call mom", dueDate: due, in: [stale], now: now))
+
+        let otherDue = Reminder(title: "Call mom", dueDate: due.map { $0.addingTimeInterval(86400) }, listId: listID, createdAt: now)
+        XCTAssertFalse(CapturePolicy.isDuplicate(title: "Call mom", dueDate: due, in: [otherDue], now: now))
+        XCTAssertFalse(CapturePolicy.isDuplicate(title: "Water plants", dueDate: due, in: [recent], now: now))
+        XCTAssertFalse(CapturePolicy.isDuplicate(title: "   ", dueDate: due, in: [recent], now: now))
+
+        let noDue = Reminder(title: "Inbox thing", listId: listID, createdAt: now.addingTimeInterval(-10))
+        XCTAssertTrue(CapturePolicy.isDuplicate(title: "inbox thing", dueDate: nil, in: [noDue], now: now))
+    }
+
+    func testInboxAppendSkipsBurstDuplicate() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nudge-inboxdup-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let due = Date(timeIntervalSince1970: 1_700_000_000)
+        var first = ParsedReminder(title: "Pay rent"); first.dueDate = due
+        var repeat_ = ParsedReminder(title: "pay  rent"); repeat_.dueDate = due
+        var other = ParsedReminder(title: "Pay rent"); other.dueDate = due.addingTimeInterval(86400)
+        XCTAssertTrue(InboxStore.append(first, directory: dir))
+        XCTAssertTrue(InboxStore.append(repeat_, directory: dir)) // skipped, still accepted
+        XCTAssertTrue(InboxStore.append(other, directory: dir))
+        XCTAssertEqual(InboxStore.drain(directory: dir).count, 2)
+    }
 }

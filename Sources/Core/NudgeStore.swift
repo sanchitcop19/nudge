@@ -144,7 +144,15 @@ public enum InboxStore {
     @discardableResult
     public static func append(_ candidate: ParsedReminder, directory: URL) -> Bool {
         var all = load(directory: directory)
-        all.append(CapturePolicy.cappedParsed(candidate))
+        let capped = CapturePolicy.cappedParsed(candidate)
+        // Burst dedupe inside the pending queue: identical title+due
+        // already waiting is a repeat submission, not a second capture.
+        let key = CapturePolicy.normalizedTitleKey(capped.title)
+        guard !key.isEmpty else { return false }
+        if all.contains(where: { $0.dueDate == capped.dueDate && CapturePolicy.normalizedTitleKey($0.title) == key }) {
+            return true
+        }
+        all.append(capped)
         // Retention cap: bound the inbox file a share-spam loop can grow;
         // oldest pending candidates drop first.
         if all.count > CapturePolicy.maxInboxPending {

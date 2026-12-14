@@ -70,7 +70,10 @@ public final class ReminderStore: ObservableObject {
         let pending = InboxStore.drain(directory: fileStore.directory)
         guard !pending.isEmpty else { return false }
         for parsed in pending where !parsed.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            data.reminders.append(makeReminder(from: parsed, listId: data.inboxList.id, now: Date()))
+            let capped = CapturePolicy.cappedParsed(parsed)
+            let now = Date()
+            guard !CapturePolicy.isDuplicate(title: capped.title, dueDate: capped.dueDate, in: data.reminders, now: now) else { continue }
+            data.reminders.append(makeReminder(from: capped, listId: data.inboxList.id, now: now))
         }
         return true
     }
@@ -109,9 +112,15 @@ public final class ReminderStore: ObservableObject {
     }
 
     @discardableResult
-    public func addParsed(_ parsed: ParsedReminder, listId: UUID, now: Date = Date()) -> Reminder? {
+    public func addParsed(_ parsed: ParsedReminder, listId: UUID, now: Date = Date(), dedupe: Bool = false) -> Reminder? {
         let title = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
+        // Repeat-submission guard for external capture paths (share/Siri/
+        // URL): same title+due already captured within the dedupe window
+        // is skipped. In-app quick-add passes dedupe: false by default.
+        if dedupe, CapturePolicy.isDuplicate(title: title, dueDate: parsed.dueDate, in: data.reminders, now: now) {
+            return nil
+        }
         let reminder = makeReminder(from: parsed, listId: listId, now: now)
         data.reminders.append(reminder)
         saveAndReplan()
@@ -324,6 +333,6 @@ public final class ReminderStore: ObservableObject {
         let text = CapturePolicy.cappedText(items["title"] ?? items["text"] ?? "")
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let parsed = CapturePolicy.cappedParsed(NLParser.parse(text, now: Date(), calendar: Calendar.current))
-        _ = addParsed(parsed, listId: data.inboxList.id)
+        _ = addParsed(parsed, listId: data.inboxList.id, dedupe: true)
     }
 }
