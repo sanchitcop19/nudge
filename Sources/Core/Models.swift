@@ -494,7 +494,7 @@ public struct AttachmentRef: Codable, Equatable, Identifiable {
     /// or reads outside the Attachments/ directory.
     public static func isValidFilename(_ filename: String) -> Bool {
         guard !filename.isEmpty, filename != ".", filename != ".." else { return false }
-        return !filename.contains("/"), !filename.contains("\\"), !filename.contains("..")
+        return !filename.contains("/") && !filename.contains("\\") && !filename.contains("..")
     }
 
     public init(from decoder: Decoder) throws {
