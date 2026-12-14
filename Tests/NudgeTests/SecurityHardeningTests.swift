@@ -168,4 +168,38 @@ final class SecurityHardeningTests: XCTestCase {
         }
         XCTAssertEqual(InboxStore.drain(directory: dir).count, count)
     }
+
+    // MARK: F-08 attachment filename validation
+
+    func testAttachmentFilenameValidation() {
+        XCTAssertTrue(AttachmentRef.isValidFilename("3F2504E0-4F89-41D3-9A0C-0305E82C3301.jpg"))
+        XCTAssertTrue(AttachmentRef.isValidFilename("plain-name_1"))
+        XCTAssertFalse(AttachmentRef.isValidFilename(""))
+        XCTAssertFalse(AttachmentRef.isValidFilename("."))
+        XCTAssertFalse(AttachmentRef.isValidFilename(".."))
+        XCTAssertFalse(AttachmentRef.isValidFilename("../evil.txt"))
+        XCTAssertFalse(AttachmentRef.isValidFilename("sub/dir.txt"))
+        XCTAssertFalse(AttachmentRef.isValidFilename("..\\evil.txt"))
+        XCTAssertFalse(AttachmentRef.isValidFilename("a..b"))
+    }
+
+    func testStoreDecodeRejectsTraversalAttachmentFilename() throws {
+        func encode(_ data: NudgeData) throws -> Data {
+            let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+            return try encoder.encode(data)
+        }
+        func decode(_ data: Data) throws -> NudgeData {
+            let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode(NudgeData.self, from: data)
+        }
+        var good = NudgeData()
+        good.reminders.append(Reminder(title: "With file", listId: NudgeData.inboxListID,
+                                       attachments: [AttachmentRef(filename: "ABC-123.pdf", isImage: false)]))
+        XCTAssertEqual(try decode(encode(good)).reminders.first?.attachments.first?.filename, "ABC-123.pdf")
+
+        var bad = NudgeData()
+        bad.reminders.append(Reminder(title: "Tampered", listId: NudgeData.inboxListID,
+                                      attachments: [AttachmentRef(filename: "../../nudge_data.json", isImage: false)]))
+        XCTAssertThrowsError(try decode(encode(bad)))
+    }
 }

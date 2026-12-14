@@ -486,6 +486,29 @@ public struct AttachmentRef: Codable, Equatable, Identifiable {
         self.isImage = isImage
         self.createdAt = createdAt
     }
+
+    enum CodingKeys: String, CodingKey { case id, filename, isImage, createdAt }
+
+    /// A stored filename must be a bare leaf name: no path separators and
+    /// no parent-traversal, so a tampered store file cannot aim deletes
+    /// or reads outside the Attachments/ directory.
+    public static func isValidFilename(_ filename: String) -> Bool {
+        guard !filename.isEmpty, filename != ".", filename != ".." else { return false }
+        return !filename.contains("/"), !filename.contains("\\"), !filename.contains("..")
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let filename = try container.decode(String.self, forKey: .filename)
+        guard AttachmentRef.isValidFilename(filename) else {
+            throw DecodingError.dataCorruptedError(forKey: .filename, in: container,
+                                                    debugDescription: "Unsafe attachment filename rejected")
+        }
+        id = try container.decode(UUID.self, forKey: .id)
+        self.filename = filename
+        isImage = try container.decode(Bool.self, forKey: .isImage)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+    }
 }
 
 /// Collapsible group header inside a list (Things "headings" / Reminders sections).
